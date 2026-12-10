@@ -8,16 +8,15 @@ import {
 } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Trash2, Plus, Minus, MessageCircle, ShoppingCart, Loader2, ArrowLeft } from 'lucide-react';
+import { Trash2, Plus, Minus, MessageCircle, ShoppingCart, ArrowLeft } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
-import { createOrder, OrderPayload } from '@/lib/api';
 
 const Cart: React.FC = () => {
   const { cart, removeFromCart, updateQuantity, totalPrice, totalItems, isOpen, setIsOpen, clearCart } = useCart();
 
   const [isCheckoutMode, setIsCheckoutMode] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [whatsappFallbackUrl, setWhatsappFallbackUrl] = useState<string | null>(null);
   const [customerDetails, setCustomerDetails] = useState({
     name: '',
     phone: '',
@@ -29,66 +28,81 @@ const Cart: React.FC = () => {
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
     setCustomerDetails(prev => ({ ...prev, [name]: value }));
+    if (errorMsg) setErrorMsg('');
+    if (whatsappFallbackUrl) setWhatsappFallbackUrl(null);
   };
 
-  const handleWhatsAppOrder = async (e: React.FormEvent) => {
+  const buildWhatsAppMessage = () => {
+    const name = customerDetails.name.trim();
+    const phone = customerDetails.phone.trim();
+    const email = customerDetails.email.trim();
+    const address = customerDetails.address.trim();
+    const notes = customerDetails.notes.trim();
+
+    const customerLines = [name, phone];
+    if (email) customerLines.push(`Email: ${email}`);
+    if (address) customerLines.push(`Delivery Address:\n${address}`);
+
+    const itemsText = cart
+      .map((item) => {
+        const hasPrice = typeof item.price === 'number' && !Number.isNaN(item.price);
+        if (hasPrice) {
+          const lineTotal = (item.price * item.quantity).toFixed(2);
+          return `• ${item.title} x${item.quantity} ($${item.price.toFixed(2)} each) - $${lineTotal}`;
+        }
+        return `• ${item.title} x${item.quantity}`;
+      })
+      .join('\n');
+
+    return (
+      `🍽️ High Spirits — New Order\n\n` +
+      `Customer:\n${customerLines.join('\n')}\n\n` +
+      `Items:\n${itemsText}\n\n` +
+      `Total: $${totalPrice.toFixed(2)}` +
+      (notes ? `\n\nNotes:\n${notes}` : '')
+    );
+  };
+
+  const completeWhatsAppHandoff = () => {
+    clearCart();
+    setIsOpen(false);
+    setIsCheckoutMode(false);
+    setErrorMsg('');
+    setWhatsappFallbackUrl(null);
+    setCustomerDetails({ name: '', phone: '', email: '', address: '', notes: '' });
+  };
+
+  const handleWhatsAppOrder = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerDetails.name || !customerDetails.phone) {
+    if (!customerDetails.name.trim() || !customerDetails.phone.trim()) {
       setErrorMsg('Name and Phone are required.');
       return;
     }
-    
-    setIsLoading(true);
-    setErrorMsg('');
 
-    try {
-      const phoneNumber = '61420408809'; // Correct restaurant WhatsApp number
-      
-      const baseMessage = `🍽️ New Order\n\nOrder ID: {ORDER_ID}\n\nCustomer:\n${customerDetails.name}\n${customerDetails.phone}\n\nItems:\n` + 
-        cart.map(item => `• ${item.title} x${item.quantity}`).join('\n') +
-        `\n\nTotal: $${totalPrice.toFixed(2)}` + 
-        (customerDetails.notes ? `\n\nNotes:\n${customerDetails.notes}` : '');
-      
-      const payload: OrderPayload = {
-        customerName: customerDetails.name,
-        phone: customerDetails.phone,
-        email: customerDetails.email,
-        address: customerDetails.address,
-        notes: customerDetails.notes,
-        items: cart.map(item => ({
-          itemId: item.id,
-          itemName: item.title,
-          quantity: item.quantity,
-          unitPrice: item.price
-        })),
-        whatsappMessage: baseMessage.replace('{ORDER_ID}', 'Pending')
-      };
-      
-      const response = await createOrder(payload);
-      
-      if (response.success && response.orderId) {
-        const finalMessage = baseMessage.replace('{ORDER_ID}', response.orderId);
-        
-        const whatsappUrl = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(finalMessage)}`;
-        
-        // Open WhatsApp
-        window.open(whatsappUrl, '_blank');
-        
-        // Clear Cart
-        clearCart();
-        
-        // Reset state and close
-        setIsOpen(false);
-        setIsCheckoutMode(false);
-        setCustomerDetails({ name: '', phone: '', email: '', address: '', notes: '' });
-      } else {
-        throw new Error('Invalid response from server.');
+    if (cart.length === 0) {
+      setErrorMsg('Your cart is empty.');
+      return;
+    }
+
+    setErrorMsg('');
+    setWhatsappFallbackUrl(null);
+
+    const phoneNumber = '61420408809'; // Correct restaurant WhatsApp number
+    const message = buildWhatsAppMessage();
+    const whatsappUrl = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
+
+    // Open WhatsApp synchronously from the customer's button interaction
+    const whatsappWindow = window.open(whatsappUrl, '_blank');
+
+    if (whatsappWindow) {
+      try {
+        whatsappWindow.opener = null;
+      } catch {
+        // Ignore cross-origin opener assignment restrictions
       }
-      
-    } catch (error: any) {
-      setErrorMsg(error.message || 'Unable to place your order. Please try again.');
-    } finally {
-      setIsLoading(false);
+      completeWhatsAppHandoff();
+    } else {
+      setWhatsappFallbackUrl(whatsappUrl);
     }
   };
 
@@ -181,6 +195,27 @@ const Cart: React.FC = () => {
               {errorMsg}
             </div>
           )}
+
+          {whatsappFallbackUrl && (
+            <div
+              role="alert"
+              className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-md text-sm space-y-2"
+            >
+              <p className="text-foreground">
+                Your browser prevented WhatsApp from opening automatically. Your cart and details are still saved—open WhatsApp manually below:
+              </p>
+              <a
+                href={whatsappFallbackUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setTimeout(completeWhatsAppHandoff, 0)}
+                className="inline-flex items-center gap-2 font-semibold text-green-500 underline hover:text-green-400"
+              >
+                <MessageCircle className="w-4 h-4" />
+                Open WhatsApp with Your Order
+              </a>
+            </div>
+          )}
           
           <div className="space-y-2">
             <label className="text-sm font-medium">Name *</label>
@@ -252,14 +287,9 @@ const Cart: React.FC = () => {
         <Button 
           type="submit"
           form="checkout-form"
-          disabled={isLoading}
-          className="w-full bg-green-600 hover:bg-green-700 text-white py-5 md:py-6 rounded-xl font-bold text-base md:text-lg gap-2 md:gap-3 transition-all duration-300 hover:scale-[1.01] active:scale-95 shadow-lg shadow-green-600/20 disabled:opacity-70 disabled:pointer-events-none"
+          className="w-full bg-green-600 hover:bg-green-700 text-white py-5 md:py-6 rounded-xl font-bold text-base md:text-lg gap-2 md:gap-3 transition-all duration-300 hover:scale-[1.01] active:scale-95 shadow-lg shadow-green-600/20"
         >
-          {isLoading ? (
-            <><Loader2 className="w-5 h-5 md:w-6 h-6 animate-spin" /> Creating Order...</>
-          ) : (
-            <><MessageCircle className="w-5 h-5 md:w-6 h-6" /> Place Order via WhatsApp</>
-          )}
+          <MessageCircle className="w-5 h-5 md:w-6 h-6" /> Place Order via WhatsApp
         </Button>
       </div>
     </div>
@@ -269,7 +299,11 @@ const Cart: React.FC = () => {
     <Sheet open={isOpen} onOpenChange={(open) => {
       setIsOpen(open);
       if (!open) {
-        setTimeout(() => setIsCheckoutMode(false), 300); // Reset mode after close animation
+        setTimeout(() => {
+          setIsCheckoutMode(false); // Reset mode after close animation
+          setErrorMsg('');
+          setWhatsappFallbackUrl(null);
+        }, 300);
       }
     }}>
       <SheetContent className="w-[90%] sm:max-w-md flex flex-col glass-effect border-l border-white/10 p-4 sm:p-6">
