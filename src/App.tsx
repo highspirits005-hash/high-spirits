@@ -8,6 +8,7 @@ import WalkInPopup from "./components/WalkInPopup";
 import { WalkInPopupProvider, useWalkInPopup } from "./context/WalkInPopupContext";
 import { CartProvider } from "./context/CartContext";
 import WeekendOpenPopup from "./components/WeekendOpenPopup";
+import AnniversaryPopup from "./components/AnniversaryPopup";
 import Cart from "./components/Cart";
 
 import Index from "./pages/Index";
@@ -31,6 +32,7 @@ const AppContent = () => {
     <BrowserRouter>
       <ScrollToTop />
       <WeekendOpenPopup />
+      <AnniversaryPopup />
       <Routes>
         <Route path="/" element={<Index />} />
         <Route path="/about" element={<About />} />
