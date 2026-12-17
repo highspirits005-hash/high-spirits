@@ -8,7 +8,13 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { MapPin, Phone, Mail, Clock } from 'lucide-react';
 import { toast } from 'sonner';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import {
+  submitContactEnquiry,
+  rateLimitMessage,
+  getSourcePage,
+  type CrmFieldErrors,
+} from '@/lib/crmApi';
 
 // Helper function to get phone number based on Australia time
 const getPhoneNumber = () => {
@@ -44,6 +50,10 @@ const Contact = () => {
     message: '',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<CrmFieldErrors>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  // Guards against a double submit landing before `isSubmitting` has re-rendered.
+  const submitLock = useRef(false);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { id, value } = e.target;
@@ -51,63 +61,81 @@ const Contact = () => {
       ...prev,
       [id]: value,
     }));
+    // Clear this field's server-side error as soon as the customer edits it.
+    setFieldErrors(prev => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Validate required fields
+    if (submitLock.current) return;
+
+    // Existing client-side validation (unchanged).
     if (!formData.name || !formData.email || !formData.subject || !formData.message) {
       toast.error('Please fill in all required fields');
       return;
     }
 
+    submitLock.current = true;
+    setIsSubmitting(true);
+    setFieldErrors({});
+    setFormError(null);
+
     try {
-      setIsSubmitting(true);
-
-      // Prepare API payload - Strapi v4 format
-      const payload = {
-        data: {
-          name: formData.name.trim(),
-          email: formData.email.trim(),
-          phone: formData.phone.trim() || '',
-          subject: formData.subject.trim(),
-          message: formData.message.trim(),
-        }
-      };
-
-      const response = await fetch(
-        'https://calm-actor-864a39d720.strapiapp.com/api/contact-forms',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(payload),
-        }
-      );
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        console.error('API Error Response:', errorData);
-        throw new Error(errorData?.message || 'Failed to send message');
-      }
-
-      // Reset form
-      setFormData({
-        name: '',
-        email: '',
-        phone: '',
-        subject: '',
-        message: '',
+      const result = await submitContactEnquiry({
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        // Optional field: always sent, as an empty string when blank.
+        phone: formData.phone.trim(),
+        subject: formData.subject.trim(),
+        message: formData.message.trim(),
+        source: 'Contact Form',
+        sourcePage: getSourcePage(),
       });
 
-      toast.success("Message sent! We'll respond within 24 hours.");
-    } catch (err) {
-      console.error('Error submitting contact form:', err);
-      toast.error(err instanceof Error ? err.message : 'Failed to send message. Please try again.');
+      switch (result.kind) {
+        case 'success':
+          // Only cleared once the CRM has confirmed the submission.
+          setFormData({
+            name: '',
+            email: '',
+            phone: '',
+            subject: '',
+            message: '',
+          });
+          toast.success(result.message);
+          break;
+
+        case 'validation':
+          setFieldErrors(result.fieldErrors);
+          setFormError(result.formError ?? result.message);
+          toast.error(result.message);
+          break;
+
+        case 'rate_limited': {
+          const message = rateLimitMessage(result);
+          setFormError(message);
+          toast.error(message);
+          break;
+        }
+
+        case 'too_large':
+        case 'forbidden':
+        case 'server_error':
+        case 'network_error':
+        case 'not_configured':
+          setFormError(result.message);
+          toast.error(result.message);
+          break;
+      }
     } finally {
       setIsSubmitting(false);
+      submitLock.current = false;
     }
   };
 
@@ -239,7 +267,14 @@ const Contact = () => {
                       value={formData.name}
                       onChange={handleInputChange}
                       className="bg-secondary/50 border-accent/20 focus:border-accent"
+                      aria-invalid={Boolean(fieldErrors.name)}
+                      aria-describedby={fieldErrors.name ? 'name-error' : undefined}
                     />
+                    {fieldErrors.name && (
+                      <p id="name-error" role="alert" className="mt-2 text-sm text-red-500">
+                        {fieldErrors.name}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -253,7 +288,14 @@ const Contact = () => {
                       value={formData.email}
                       onChange={handleInputChange}
                       className="bg-secondary/50 border-accent/20 focus:border-accent"
+                      aria-invalid={Boolean(fieldErrors.email)}
+                      aria-describedby={fieldErrors.email ? 'email-error' : undefined}
                     />
+                    {fieldErrors.email && (
+                      <p id="email-error" role="alert" className="mt-2 text-sm text-red-500">
+                        {fieldErrors.email}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -266,7 +308,14 @@ const Contact = () => {
                       value={formData.phone}
                       onChange={handleInputChange}
                       className="bg-secondary/50 border-accent/20 focus:border-accent"
+                      aria-invalid={Boolean(fieldErrors.phone)}
+                      aria-describedby={fieldErrors.phone ? 'phone-error' : undefined}
                     />
+                    {fieldErrors.phone && (
+                      <p id="phone-error" role="alert" className="mt-2 text-sm text-red-500">
+                        {fieldErrors.phone}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -279,7 +328,14 @@ const Contact = () => {
                       value={formData.subject}
                       onChange={handleInputChange}
                       className="bg-secondary/50 border-accent/20 focus:border-accent"
+                      aria-invalid={Boolean(fieldErrors.subject)}
+                      aria-describedby={fieldErrors.subject ? 'subject-error' : undefined}
                     />
+                    {fieldErrors.subject && (
+                      <p id="subject-error" role="alert" className="mt-2 text-sm text-red-500">
+                        {fieldErrors.subject}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -292,8 +348,24 @@ const Contact = () => {
                       value={formData.message}
                       onChange={handleInputChange}
                       className="bg-secondary/50 border-accent/20 focus:border-accent min-h-[150px]"
+                      aria-invalid={Boolean(fieldErrors.message)}
+                      aria-describedby={fieldErrors.message ? 'message-error' : undefined}
                     />
+                    {fieldErrors.message && (
+                      <p id="message-error" role="alert" className="mt-2 text-sm text-red-500">
+                        {fieldErrors.message}
+                      </p>
+                    )}
                   </div>
+
+                  {formError && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 text-sm"
+                    >
+                      {formError}
+                    </div>
+                  )}
 
                   <Button
                     type="submit"

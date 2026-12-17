@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Send, User, Mail, Phone, MessageSquare } from 'lucide-react';
 import { Button } from './ui/button';
+import {
+  submitWalkInEnquiry,
+  rateLimitMessage,
+  getSourcePage,
+  type CrmFieldErrors,
+} from '@/lib/crmApi';
 
 interface WalkInPopupProps {
   isOpen: boolean;
@@ -15,6 +21,14 @@ interface FormData {
   enquiry: string;
 }
 
+/** CRM wire field name -> this form's input name. Labels/markup are unchanged. */
+const wireToLocalField: Record<string, keyof FormData> = {
+  fullName: 'name',
+  email: 'email',
+  phoneNumber: 'phone',
+  enquiry: 'enquiry',
+};
+
 const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
   const [formData, setFormData] = useState<FormData>({
     name: '',
@@ -24,7 +38,14 @@ const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [submitStatus, setSubmitStatus] = useState<'idle' | 'success'>('idle');
+  const [fieldErrors, setFieldErrors] = useState<CrmFieldErrors>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string>(
+    "We've received your enquiry. Our team will contact you soon.",
+  );
+  // Guards against a double submit landing before `isSubmitting` has re-rendered.
+  const submitLock = useRef(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -32,46 +53,90 @@ const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
       ...prev,
       [name]: value,
     }));
+    // Clear this field's server-side error as soon as the customer edits it.
+    setFieldErrors((prev) => {
+      if (!(name in prev)) return prev;
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (submitLock.current) return;
+
+    const fullName = formData.name.trim();
+    const email = formData.email.trim();
+    const phoneNumber = formData.phone.trim();
+    const enquiry = formData.enquiry.trim();
+
+    // Client-side validation: every field on this popup is required.
+    const localErrors: CrmFieldErrors = {};
+    if (!fullName) localErrors.name = 'Please enter your full name.';
+    if (!email) localErrors.email = 'Please enter a valid email address.';
+    if (!phoneNumber) localErrors.phone = 'Please enter a phone number.';
+    if (!enquiry) localErrors.enquiry = 'Please enter your enquiry.';
+    if (Object.keys(localErrors).length > 0) {
+      setFieldErrors(localErrors);
+      setFormError(null);
+      return;
+    }
+
+    submitLock.current = true;
     setIsSubmitting(true);
+    setFieldErrors({});
+    setFormError(null);
 
     try {
-      const response = await fetch('https://admin.highspirits.au/api/walk-ins', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          data: {
-            fullName: formData.name,
-            email: formData.email,
-            phoneNumber: formData.phone,
-            enquiry: formData.enquiry,
-          },
-        }),
+      const result = await submitWalkInEnquiry({
+        fullName,
+        email,
+        phoneNumber,
+        enquiry,
+        source: 'Walk-In Popup',
+        sourcePage: getSourcePage(),
       });
 
-      if (response.ok) {
-        setSubmitStatus('success');
-        setFormData({ name: '', email: '', phone: '', enquiry: '' });
-        setTimeout(() => {
-          onClose();
-          setSubmitStatus('idle');
-        }, 2000);
-      } else {
-        const errorData = await response.json().catch(() => ({}));
-        console.error('API Error:', response.status, errorData);
-        console.error('Full error details:', JSON.stringify(errorData, null, 2));
-        setSubmitStatus('error');
+      switch (result.kind) {
+        case 'success':
+          // Only cleared and closed once the CRM has confirmed the submission.
+          setSuccessMessage(result.message);
+          setSubmitStatus('success');
+          setFormData({ name: '', email: '', phone: '', enquiry: '' });
+          setTimeout(() => {
+            onClose();
+            setSubmitStatus('idle');
+          }, 2000);
+          break;
+
+        case 'validation': {
+          const mapped: CrmFieldErrors = {};
+          for (const [wireField, message] of Object.entries(result.fieldErrors)) {
+            const local = wireToLocalField[wireField];
+            if (local) mapped[local] = message;
+          }
+          setFieldErrors(mapped);
+          setFormError(result.formError ?? result.message);
+          break;
+        }
+
+        case 'rate_limited':
+          setFormError(rateLimitMessage(result));
+          break;
+
+        case 'too_large':
+        case 'forbidden':
+        case 'server_error':
+        case 'network_error':
+        case 'not_configured':
+          setFormError(result.message);
+          break;
       }
-    } catch (error) {
-      console.error('Error submitting form:', error);
-      setSubmitStatus('error');
     } finally {
       setIsSubmitting(false);
+      submitLock.current = false;
     }
   };
 
@@ -152,7 +217,7 @@ const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
                       </svg>
                     </motion.div>
                     <h3 className="text-2xl font-bold text-foreground mb-2">Thank You!</h3>
-                    <p className="text-muted-foreground">We've received your enquiry. Our team will contact you soon.</p>
+                    <p className="text-muted-foreground">{successMessage}</p>
                   </motion.div>
                 ) : (
                   <form onSubmit={handleSubmit} className="space-y-5">
@@ -178,7 +243,14 @@ const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
                         required
                         placeholder="Your name"
                         className="w-full px-4 py-3 rounded-xl bg-background/50 border border-accent/20 text-foreground placeholder-muted-foreground focus:border-accent focus:ring-2 focus:ring-accent/30 outline-none transition-all duration-300 group-hover:border-accent/40"
+                        aria-invalid={Boolean(fieldErrors.name)}
+                        aria-describedby={fieldErrors.name ? 'walkin-name-error' : undefined}
                       />
+                      {fieldErrors.name && (
+                        <p id="walkin-name-error" role="alert" className="mt-2 text-sm text-red-500">
+                          {fieldErrors.name}
+                        </p>
+                      )}
                     </motion.div>
 
                     {/* Email Field */}
@@ -203,7 +275,14 @@ const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
                         required
                         placeholder="your.email@example.com"
                         className="w-full px-4 py-3 rounded-xl bg-background/50 border border-accent/20 text-foreground placeholder-muted-foreground focus:border-accent focus:ring-2 focus:ring-accent/30 outline-none transition-all duration-300 group-hover:border-accent/40"
+                        aria-invalid={Boolean(fieldErrors.email)}
+                        aria-describedby={fieldErrors.email ? 'walkin-email-error' : undefined}
                       />
+                      {fieldErrors.email && (
+                        <p id="walkin-email-error" role="alert" className="mt-2 text-sm text-red-500">
+                          {fieldErrors.email}
+                        </p>
+                      )}
                     </motion.div>
 
                     {/* Phone Field */}
@@ -228,7 +307,14 @@ const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
                         required
                         placeholder="+1 (555) 000-0000"
                         className="w-full px-4 py-3 rounded-xl bg-background/50 border border-accent/20 text-foreground placeholder-muted-foreground focus:border-accent focus:ring-2 focus:ring-accent/30 outline-none transition-all duration-300 group-hover:border-accent/40"
+                        aria-invalid={Boolean(fieldErrors.phone)}
+                        aria-describedby={fieldErrors.phone ? 'walkin-phone-error' : undefined}
                       />
+                      {fieldErrors.phone && (
+                        <p id="walkin-phone-error" role="alert" className="mt-2 text-sm text-red-500">
+                          {fieldErrors.phone}
+                        </p>
+                      )}
                     </motion.div>
 
                     {/* Enquiry Field */}
@@ -253,17 +339,25 @@ const WalkInPopup: React.FC<WalkInPopupProps> = ({ isOpen, onClose }) => {
                         placeholder="Tell us about your visit, group size, preferences, etc."
                         rows={4}
                         className="w-full px-4 py-3 rounded-xl bg-background/50 border border-accent/20 text-foreground placeholder-muted-foreground focus:border-accent focus:ring-2 focus:ring-accent/30 outline-none transition-all duration-300 group-hover:border-accent/40 resize-none"
+                        aria-invalid={Boolean(fieldErrors.enquiry)}
+                        aria-describedby={fieldErrors.enquiry ? 'walkin-enquiry-error' : undefined}
                       />
+                      {fieldErrors.enquiry && (
+                        <p id="walkin-enquiry-error" role="alert" className="mt-2 text-sm text-red-500">
+                          {fieldErrors.enquiry}
+                        </p>
+                      )}
                     </motion.div>
 
                     {/* Error Message */}
-                    {submitStatus === 'error' && (
+                    {formError && (
                       <motion.div
                         initial={{ opacity: 0, y: -10 }}
                         animate={{ opacity: 1, y: 0 }}
+                        role="alert"
                         className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 text-sm"
                       >
-                        Failed to submit. Please try again.
+                        {formError}
                       </motion.div>
                     )}
 
