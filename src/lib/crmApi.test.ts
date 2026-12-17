@@ -2,11 +2,15 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   submitContactEnquiry,
   submitWalkInEnquiry,
+  submitWhatsAppOrder,
+  generateWhatsAppOrderIdempotencyKey,
+  roundCurrency,
   rateLimitMessage,
   getSourcePage,
   CRM_API_BASE_URL,
   type ContactPayload,
   type WalkInPayload,
+  type WhatsAppOrderPayload,
 } from './crmApi';
 
 const fetchMock = vi.fn();
@@ -28,6 +32,31 @@ const walkInPayload: WalkInPayload = {
   enquiry: 'I would like to enquire about an event.',
   source: 'Walk-In Popup',
   sourcePage: '/events',
+};
+
+const whatsappOrderPayload: WhatsAppOrderPayload = {
+  idempotencyKey: 'wao_test-key-0001',
+  customerName: 'Aarav Sharma',
+  customerEmail: 'aarav@example.com',
+  customerPhone: '+61412345678',
+  deliveryAddress: '12 Victoria St, Bunbury WA',
+  customerNotes: 'Extra mint chutney',
+  items: [
+    {
+      menuItemId: 39,
+      itemName: 'Butter Chicken',
+      quantity: 2,
+      unitPrice: 23.99,
+      lineTotal: 47.98,
+    },
+  ],
+  subtotal: 47.98,
+  total: 47.98,
+  currency: 'AUD',
+  source: 'website_menu',
+  orderingChannel: 'whatsapp',
+  sourcePage: '/menu',
+  whatsappDestination: '61420408809',
 };
 
 function jsonResponse(
@@ -315,5 +344,130 @@ describe('rateLimitMessage', () => {
     expect(
       rateLimitMessage({ message: 'Too many submissions.', retryAfterSeconds: 120 }),
     ).toBe('Too many submissions. Please try again in about 2 minutes.');
+  });
+});
+
+describe('submitWhatsAppOrder', () => {
+  it('POSTs the exact payload and Idempotency-Key header with no credentials', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          success: true,
+          orderId: 'ord_1',
+          orderReference: 'HS-20261217-ABCDEF',
+          status: 'whatsapp_handoff_initiated',
+        },
+        201,
+      ),
+    );
+
+    const result = await submitWhatsAppOrder(whatsappOrderPayload);
+
+    expect(result).toMatchObject({
+      kind: 'success',
+      status: 201,
+      orderId: 'ord_1',
+      orderReference: 'HS-20261217-ABCDEF',
+      orderStatus: 'whatsapp_handoff_initiated',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://crm.test/api/public/whatsapp-orders');
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBeUndefined();
+    expect(init.headers).toEqual({
+      'Content-Type': 'application/json',
+      'Idempotency-Key': 'wao_test-key-0001',
+    });
+    expect(JSON.parse(init.body)).toEqual(whatsappOrderPayload);
+  });
+
+  it('recognizes HTTP 200 idempotent replay responses', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          success: true,
+          orderId: 'ord_1',
+          orderReference: 'HS-20261217-ABCDEF',
+          status: 'whatsapp_handoff_initiated',
+          duplicate: true,
+        },
+        200,
+      ),
+    );
+
+    const result = await submitWhatsAppOrder(whatsappOrderPayload);
+
+    expect(result).toMatchObject({
+      kind: 'success',
+      status: 200,
+      duplicate: true,
+      orderReference: 'HS-20261217-ABCDEF',
+    });
+  });
+
+  it('maps HTTP 409 idempotency conflict and never logs customer PII', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          success: false,
+          message: 'Idempotency key has already been used for a different order request.',
+        },
+        409,
+      ),
+    );
+
+    const result = await submitWhatsAppOrder(whatsappOrderPayload);
+
+    expect(result).toMatchObject({
+      kind: 'conflict',
+      status: 409,
+    });
+    const warnOutput = warnSpy.mock.calls.flat().join(' ');
+    expect(warnOutput).not.toContain('Aarav');
+    expect(warnOutput).not.toContain('61412345678');
+    expect(warnOutput).not.toContain('Butter Chicken');
+  });
+
+  it('aborts and returns timeout when the backend exceeds timeoutMs', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    });
+
+    const result = await submitWhatsAppOrder(whatsappOrderPayload, { timeoutMs: 25 });
+
+    expect(result.kind).toBe('timeout');
+    expect(result.status).toBe(0);
+  });
+
+  it('fails safely without calling fetch when VITE_CRM_API_BASE_URL is missing', async () => {
+    vi.stubEnv('VITE_CRM_API_BASE_URL', '');
+    vi.resetModules();
+    const fresh = await import('./crmApi');
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await fresh.submitWhatsAppOrder(whatsappOrderPayload);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.kind).toBe('not_configured');
+    expect(warnSpy).toHaveBeenCalled();
+    vi.resetModules();
+  });
+
+  it('generates valid idempotency keys and rounds currency cleanly', () => {
+    const k1 = generateWhatsAppOrderIdempotencyKey();
+    const k2 = generateWhatsAppOrderIdempotencyKey();
+    expect(k1).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
+    expect(k2).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
+    expect(k1).not.toBe(k2);
+    expect(roundCurrency(23.99 * 2)).toBe(47.98);
+    expect(roundCurrency(4.99 + 7.99)).toBe(12.98);
   });
 });

@@ -110,17 +110,25 @@ describe('no CRM credentials are ever sent', () => {
   );
 });
 
-describe('WhatsApp ordering and the cart are untouched', () => {
+describe('WhatsApp ordering and the cart preserve existing behaviour alongside CRM tracking', () => {
   it('CartContext still uses localStorage', () => {
     const source = read('src/context/CartContext.tsx');
     expect(source).toContain('localStorage');
     expect(source).not.toMatch(/crmApi/);
   });
 
-  it('Cart.tsx still builds the wa.me checkout link and does not touch the CRM', () => {
+  it('Cart.tsx still builds the wa.me checkout link, tracks orders via crmApi, and sends no credentials or Strapi calls', () => {
     const source = read('src/components/Cart.tsx');
+    const code = readCode('src/components/Cart.tsx');
     expect(source).toMatch(/wa\.me/);
-    expect(source).not.toMatch(/crmApi/);
+    expect(source).toContain('61420408809');
+    expect(source).toMatch(/from '@\/lib\/crmApi'/);
+    expect(source).toContain('submitWhatsAppOrder');
+    expect(code).not.toMatch(/strapiapp\.com/);
+    expect(code).not.toMatch(/admin\.highspirits\.au/);
+    expect(code).not.toMatch(/credentials/i);
+    expect(code).not.toMatch(/Authorization/i);
+    expect(code).not.toMatch(/Bearer/);
   });
 
   it('CartDrawer.tsx does not touch the CRM', () => {

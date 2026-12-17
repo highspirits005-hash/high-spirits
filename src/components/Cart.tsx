@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useCart } from '@/context/CartContext';
 import {
   Sheet,
@@ -10,6 +10,15 @@ import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Trash2, Plus, Minus, MessageCircle, ShoppingCart, ArrowLeft } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
+import {
+  generateWhatsAppOrderIdempotencyKey,
+  getSourcePage,
+  roundCurrency,
+  submitWhatsAppOrder,
+  type WhatsAppOrderPayload,
+} from '@/lib/crmApi';
+
+const WHATSAPP_DESTINATION = '61420408809';
 
 const Cart: React.FC = () => {
   const { cart, removeFromCart, updateQuantity, totalPrice, totalItems, isOpen, setIsOpen, clearCart } = useCart();
@@ -24,6 +33,12 @@ const Cart: React.FC = () => {
     address: '',
     notes: ''
   });
+  // Per-checkout-attempt idempotency key + guards against rapid double clicks
+  // and redundant CRM retries when a popup-blocked user re-clicks WhatsApp.
+  const checkoutAttemptRef = useRef<{ signature: string; key: string } | null>(null);
+  const inFlightCrmKeyRef = useRef<string | null>(null);
+  const recordedCrmKeyRef = useRef<string | null>(null);
+  const handoffCompletedRef = useRef(false);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -64,6 +79,9 @@ const Cart: React.FC = () => {
   };
 
   const completeWhatsAppHandoff = () => {
+    checkoutAttemptRef.current = null;
+    inFlightCrmKeyRef.current = null;
+    recordedCrmKeyRef.current = null;
     clearCart();
     setIsOpen(false);
     setIsCheckoutMode(false);
@@ -72,8 +90,87 @@ const Cart: React.FC = () => {
     setCustomerDetails({ name: '', phone: '', email: '', address: '', notes: '' });
   };
 
+  const buildOrderTrackingPayload = (): WhatsAppOrderPayload => {
+    const customerName = customerDetails.name.trim();
+    const customerPhone = customerDetails.phone.trim();
+    const customerEmail = customerDetails.email.trim();
+    const deliveryAddress = customerDetails.address.trim();
+    const customerNotes = customerDetails.notes.trim();
+    const sourcePage = getSourcePage() || '/';
+
+    const items = cart.map((item) => {
+      const quantity = Math.max(1, Math.round(item.quantity || 1));
+      const unitPrice =
+        typeof item.price === 'number' && Number.isFinite(item.price) && item.price >= 0
+          ? roundCurrency(item.price)
+          : 0;
+      const lineTotal = roundCurrency(unitPrice * quantity);
+
+      return {
+        menuItemId:
+          typeof item.id === 'number' && Number.isInteger(item.id) ? item.id : null,
+        itemName: item.title.trim(),
+        quantity,
+        unitPrice,
+        lineTotal,
+      };
+    });
+
+    const subtotal = roundCurrency(
+      items.reduce((sum, item) => sum + item.lineTotal, 0),
+    );
+
+    const basePayload = {
+      customerName,
+      customerEmail,
+      customerPhone,
+      deliveryAddress,
+      customerNotes,
+      items,
+      subtotal,
+      total: subtotal,
+      currency: 'AUD' as const,
+      source: 'website_menu' as const,
+      orderingChannel: 'whatsapp' as const,
+      sourcePage,
+      whatsappDestination: WHATSAPP_DESTINATION,
+    };
+
+    const signature = JSON.stringify(basePayload);
+    if (!checkoutAttemptRef.current || checkoutAttemptRef.current.signature !== signature) {
+      checkoutAttemptRef.current = {
+        signature,
+        key: generateWhatsAppOrderIdempotencyKey(),
+      };
+    }
+
+    return {
+      ...basePayload,
+      idempotencyKey: checkoutAttemptRef.current.key,
+    };
+  };
+
+  const dispatchCrmOrderTracking = (payload: WhatsAppOrderPayload) => {
+    const key = payload.idempotencyKey;
+    if (inFlightCrmKeyRef.current === key || recordedCrmKeyRef.current === key) {
+      return;
+    }
+
+    inFlightCrmKeyRef.current = key;
+    void submitWhatsAppOrder(payload).then((result) => {
+      if (inFlightCrmKeyRef.current === key) {
+        inFlightCrmKeyRef.current = null;
+      }
+      if (result.kind === 'success') {
+        recordedCrmKeyRef.current = key;
+      }
+    });
+  };
+
   const handleWhatsAppOrder = (e: React.FormEvent) => {
     e.preventDefault();
+    if (handoffCompletedRef.current) return;
+
     if (!customerDetails.name.trim() || !customerDetails.phone.trim()) {
       setErrorMsg('Name and Phone are required.');
       return;
@@ -87,14 +184,17 @@ const Cart: React.FC = () => {
     setErrorMsg('');
     setWhatsappFallbackUrl(null);
 
-    const phoneNumber = '61420408809'; // Correct restaurant WhatsApp number
     const message = buildWhatsAppMessage();
-    const whatsappUrl = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
+    const whatsappUrl = `https://wa.me/${WHATSAPP_DESTINATION}?text=${encodeURIComponent(message)}`;
+    const trackingPayload = buildOrderTrackingPayload();
 
-    // Open WhatsApp synchronously from the customer's button interaction
+    // Open WhatsApp synchronously from the customer's button interaction so popup
+    // blockers do not suppress the handoff, and dispatch CRM tracking independently.
     const whatsappWindow = window.open(whatsappUrl, '_blank');
+    dispatchCrmOrderTracking(trackingPayload);
 
     if (whatsappWindow) {
+      handoffCompletedRef.current = true;
       try {
         whatsappWindow.opener = null;
       } catch {
@@ -171,7 +271,10 @@ const Cart: React.FC = () => {
         </div>
         
         <Button 
-          onClick={() => setIsCheckoutMode(true)}
+          onClick={() => {
+            handoffCompletedRef.current = false;
+            setIsCheckoutMode(true);
+          }}
           className="w-full bg-accent hover:bg-accent/90 text-white py-5 md:py-6 rounded-xl font-bold text-base md:text-lg transition-all duration-300 hover:scale-[1.01] active:scale-95 shadow-lg shadow-accent/20"
         >
           Checkout
@@ -298,6 +401,7 @@ const Cart: React.FC = () => {
   return (
     <Sheet open={isOpen} onOpenChange={(open) => {
       setIsOpen(open);
+      handoffCompletedRef.current = false;
       if (!open) {
         setTimeout(() => {
           setIsCheckoutMode(false); // Reset mode after close animation

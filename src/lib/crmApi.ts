@@ -10,7 +10,7 @@
  *
  * Base URL comes from `VITE_CRM_API_BASE_URL` (see `.env.example`). There is no
  * fallback to Strapi or to any hardcoded host: if the variable is missing the client
- * fails safely with a `config` result and a console error for developers.
+ * fails safely with a `not_configured` result and a console error for developers.
  */
 
 /** Configured CRM base URL, trailing slashes removed. Empty string when unset. */
@@ -345,4 +345,224 @@ export function rateLimitMessage(result: {
       ? `${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'}`
       : `${minutes} minute${minutes === 1 ? '' : 's'}`;
   return `${result.message} Please try again in about ${wait}.`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* WhatsApp Order Tracking API (`POST /api/public/whatsapp-orders`)           */
+/* -------------------------------------------------------------------------- */
+
+export const WHATSAPP_ORDER_TIMEOUT_MS = 8000;
+
+export function roundCurrency(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export interface WhatsAppOrderItemPayload {
+  menuItemId: number | string | null;
+  itemName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  variants?: string[];
+  specialInstructions?: string | null;
+}
+
+export interface WhatsAppOrderPayload {
+  idempotencyKey: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  deliveryAddress: string;
+  customerNotes: string;
+  items: WhatsAppOrderItemPayload[];
+  subtotal: number;
+  total: number;
+  currency: 'AUD';
+  source: 'website_menu';
+  orderingChannel: 'whatsapp';
+  sourcePage: string;
+  whatsappDestination: string;
+}
+
+export type WhatsAppOrderResult =
+  | {
+      kind: 'success';
+      status: number;
+      orderId?: string;
+      orderReference?: string;
+      orderStatus?: string;
+      duplicate?: boolean;
+    }
+  | {
+      kind: 'validation';
+      status: 400;
+      message: string;
+      fieldErrors: CrmFieldErrors;
+      formError?: string;
+    }
+  | { kind: 'conflict'; status: 409; message: string }
+  | { kind: 'rate_limited'; status: 429; message: string; retryAfterSeconds?: number }
+  | { kind: 'too_large'; status: 413; message: string }
+  | { kind: 'forbidden'; status: 403; message: string }
+  | { kind: 'server_error'; status: number; message: string }
+  | { kind: 'timeout'; status: 0; message: string }
+  | { kind: 'network_error'; status: 0; message: string }
+  | { kind: 'not_configured'; status: 0; message: string };
+
+export interface SubmitWhatsAppOrderOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export function generateWhatsAppOrderIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `wao_${globalThis.crypto.randomUUID()}`;
+  }
+  const timePart = Date.now().toString(36);
+  const randPart = Math.random().toString(36).slice(2, 12);
+  return `wao_${timePart}_${randPart}`;
+}
+
+function logDevOrderDiagnostic(message: string): void {
+  if (import.meta.env.DEV) {
+    console.warn(`[crmApi] ${message}`);
+  }
+}
+
+/**
+ * `POST /api/public/whatsapp-orders`.
+ *
+ * Secondary, non-blocking tracking call fired alongside the synchronous WhatsApp
+ * handoff. Never throws, never logs PII or cart contents, and times out safely.
+ */
+export async function submitWhatsAppOrder(
+  payload: WhatsAppOrderPayload,
+  options: SubmitWhatsAppOrderOptions = {},
+): Promise<WhatsAppOrderResult> {
+  if (!CRM_API_BASE_URL) {
+    logDevOrderDiagnostic('VITE_CRM_API_BASE_URL is not set; skipping order tracking.');
+    return {
+      kind: 'not_configured',
+      status: 0,
+      message: FALLBACK_MESSAGES.notConfigured,
+    };
+  }
+
+  const timeoutMs = options.timeoutMs ?? WHATSAPP_ORDER_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      controller.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  let response: Response;
+  try {
+    response = await fetch(`${CRM_API_BASE_URL}/api/public/whatsapp-orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': payload.idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+  } catch {
+    if (timedOut) {
+      logDevOrderDiagnostic(`WhatsApp order tracking timed out after ${timeoutMs}ms.`);
+      return {
+        kind: 'timeout',
+        status: 0,
+        message: FALLBACK_MESSAGES.networkError,
+      };
+    }
+    logDevOrderDiagnostic('WhatsApp order tracking request failed due to a network error.');
+    return {
+      kind: 'network_error',
+      status: 0,
+      message: FALLBACK_MESSAGES.networkError,
+    };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    options.signal?.removeEventListener('abort', onExternalAbort);
+  }
+
+  const body = await readJsonSafely(response);
+
+  if (response.status === 201 || (response.ok && response.status !== 204)) {
+    return {
+      kind: 'success',
+      status: response.status,
+      orderId: isRecord(body) && typeof body.orderId === 'string' ? body.orderId : undefined,
+      orderReference:
+        isRecord(body) && typeof body.orderReference === 'string'
+          ? body.orderReference
+          : undefined,
+      orderStatus: isRecord(body) && typeof body.status === 'string' ? body.status : undefined,
+      duplicate: isRecord(body) && typeof body.duplicate === 'boolean' ? body.duplicate : undefined,
+    };
+  }
+
+  switch (response.status) {
+    case 400: {
+      const { fieldErrors, formError } = partitionValidationErrors(readErrors(body), []);
+      logDevOrderDiagnostic('WhatsApp order tracking rejected with HTTP 400.');
+      return {
+        kind: 'validation',
+        status: 400,
+        message: readMessage(body, FALLBACK_MESSAGES.validation),
+        fieldErrors,
+        formError,
+      };
+    }
+    case 403:
+      logDevOrderDiagnostic('WhatsApp order tracking rejected this origin (HTTP 403).');
+      return {
+        kind: 'forbidden',
+        status: 403,
+        message: FALLBACK_MESSAGES.forbidden,
+      };
+    case 409:
+      logDevOrderDiagnostic('WhatsApp order tracking received HTTP 409 idempotency conflict.');
+      return {
+        kind: 'conflict',
+        status: 409,
+        message: readMessage(body, FALLBACK_MESSAGES.validation),
+      };
+    case 413:
+      logDevOrderDiagnostic('WhatsApp order tracking rejected with HTTP 413.');
+      return {
+        kind: 'too_large',
+        status: 413,
+        message: FALLBACK_MESSAGES.tooLarge,
+      };
+    case 429:
+      logDevOrderDiagnostic('WhatsApp order tracking rate-limited (HTTP 429).');
+      return {
+        kind: 'rate_limited',
+        status: 429,
+        message: readMessage(body, FALLBACK_MESSAGES.rateLimited),
+        retryAfterSeconds: readRetryAfterSeconds(response),
+      };
+    default:
+      logDevOrderDiagnostic(`WhatsApp order tracking returned HTTP ${response.status}.`);
+      return {
+        kind: 'server_error',
+        status: response.status,
+        message: readMessage(body, FALLBACK_MESSAGES.serverError),
+      };
+  }
 }
