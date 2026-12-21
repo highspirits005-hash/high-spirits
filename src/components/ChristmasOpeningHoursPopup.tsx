@@ -27,7 +27,7 @@ import {
  * appearing on 28 December.
  */
 
-const OPEN_DELAY_MS = 900;
+const OPEN_DELAY_MS = 3000;
 
 const colors = {
   emerald: '#146854',
@@ -103,7 +103,7 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
     initialResolution.isForcedPreview,
   );
   const [currentPerthDateKey, setCurrentPerthDateKey] = useState(() =>
-    getPerthDateKey(nowProvider()),
+    getPerthDateKey(initialResolution.effectiveNow),
   );
   const { isOpen: isWalkInOpen } = useWalkInPopup();
   const { isOpen: isCartOpen } = useCart();
@@ -138,19 +138,19 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
 
       setActiveStage(resolution.stage);
       setIsForcedPreview(resolution.isForcedPreview);
-      setCurrentPerthDateKey(getPerthDateKey(current));
+      setCurrentPerthDateKey(getPerthDateKey(resolution.effectiveNow));
 
-      if (!resolution.stage && current.getTime() >= NEW_YEAR_POPUP_EXPIRY_MS) {
+      if (!resolution.stage && resolution.effectiveNow.getTime() >= NEW_YEAR_POPUP_EXPIRY_MS) {
         return;
       }
-      timer = setTimeout(tick, msUntilNextScheduleCheck(current));
+      timer = setTimeout(tick, msUntilNextScheduleCheck(resolution.effectiveNow));
     };
 
     tick();
     return () => clearTimeout(timer);
   }, [nowProvider, effectiveDevPreview, effectivePreviewStage]);
 
-  /* ---- Auto-open once per session per stage, avoiding simultaneous overlays */
+  /* ---- Auto-open 3s after page ready, once per session per stage --------- */
   useEffect(() => {
     if (!activeStage || isControlled) return;
 
@@ -165,24 +165,43 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
     if (dismissed) return;
     if (isWalkInOpen || isCartOpen) return;
 
-    const timer = setTimeout(() => {
-      const latest = resolveFestivePopupStage(nowProvider(), {
-        devPreview: effectiveDevPreview,
-        previewStage: effectivePreviewStage,
-      });
-      if (latest.stage !== activeStage) {
-        setActiveStage(latest.stage);
-        return;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const scheduleOpen = () => {
+      if (cancelled || openTimer !== null) return;
+      openTimer = setTimeout(() => {
+        if (cancelled) return;
+        const latest = resolveFestivePopupStage(nowProvider(), {
+          devPreview: effectiveDevPreview,
+          previewStage: effectivePreviewStage,
+        });
+        if (latest.stage !== activeStage) {
+          setActiveStage(latest.stage);
+          return;
+        }
+        const otherDialogOpen =
+          typeof document !== 'undefined' &&
+          Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+        if (otherDialogOpen) return;
+
+        setInternalIsOpen(true);
+      }, OPEN_DELAY_MS);
+    };
+
+    if (typeof document !== 'undefined' && document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', scheduleOpen, { once: true });
+    } else {
+      scheduleOpen();
+    }
+
+    return () => {
+      cancelled = true;
+      if (openTimer !== null) clearTimeout(openTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('DOMContentLoaded', scheduleOpen);
       }
-      const otherDialogOpen =
-        typeof document !== 'undefined' &&
-        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
-      if (otherDialogOpen) return;
-
-      setInternalIsOpen(true);
-    }, OPEN_DELAY_MS);
-
-    return () => clearTimeout(timer);
+    };
   }, [
     activeStage,
     isForcedPreview,
@@ -284,13 +303,12 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReducedMotion ? 0.15 : 0.28 }}
-          className="hs-xmas-overlay fixed inset-0 z-[110] flex items-center justify-center overflow-y-auto overscroll-contain"
+          className="hs-xmas-overlay fixed inset-0 z-[110] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain"
           style={{ backgroundColor: 'rgba(2, 8, 6, 0.84)' }}
         >
           {/* Backdrop */}
           <div
             className="absolute inset-0 backdrop-blur-md"
-            onClick={handleClose}
             aria-hidden="true"
           />
 

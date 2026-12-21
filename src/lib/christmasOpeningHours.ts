@@ -21,6 +21,7 @@
  *   - `?festivePreview=christmas` forces Christmas popup (ignoring dismissal).
  *   - `?festivePreview=new-year` forces New Year popup (ignoring dismissal).
  *   - `?festivePreview=schedule` tests strict production date gating locally.
+ *   - `?festiveDate=YYYY-MM-DD` (or ISO string) simulates a specific Perth date/time.
  * - Production builds (`import.meta.env.PROD`) strip dev preview completely.
  */
 
@@ -71,13 +72,13 @@ export const CHRISTMAS_STAGE_CONTENT: FestivePopupContent = {
     {
       id: 'dec-24-25',
       label: 'Thursday 24th & Friday 25th December',
-      hours: '11 AM – 9 PM',
+      hours: '11:00 AM – 9:00 PM',
       dateKeys: [20261224, 20261225],
     },
     {
       id: 'dec-26-27',
       label: 'Saturday 26th & Sunday 27th December',
-      hours: '5 PM – 9 PM',
+      hours: '5:00 PM – 9:00 PM',
       dateKeys: [20261226, 20261227],
     },
   ],
@@ -100,7 +101,7 @@ export const NEW_YEAR_STAGE_CONTENT: FestivePopupContent = {
       id: 'ny-dinner',
       label: 'Dinner',
       note: 'Monday–Sunday',
-      hours: '5 PM – 9 PM',
+      hours: '5:00 PM – 9:00 PM',
     },
   ],
   message:
@@ -174,6 +175,37 @@ export const getFestivePreviewQueryMode = (
   return null;
 };
 
+/**
+ * Parses `?festiveDate=YYYY-MM-DD` (interpreted as 12:00 PM Australia/Perth) or an
+ * explicit ISO timestamp in development mode only. Always returns `null` when
+ * dev preview is disabled.
+ */
+export const getSimulatedFestiveDate = (
+  search?: string,
+  devPreview: boolean = isDevPreviewEnvironment(),
+): Date | null => {
+  if (!devPreview) return null;
+
+  const raw =
+    search !== undefined
+      ? search
+      : typeof window !== 'undefined'
+        ? window.location.search
+        : '';
+  if (!raw) return null;
+
+  const value = new URLSearchParams(raw).get('festiveDate')?.trim();
+  if (!value) return null;
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const parsed = new Date(`${value}T12:00:00+08:00`);
+    return Number.isFinite(parsed.getTime()) ? parsed : null;
+  }
+
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+};
+
 export interface FestiveResolutionOptions {
   /** Override dev preview behavior (ignored in production builds). */
   devPreview?: boolean;
@@ -186,50 +218,61 @@ export interface FestiveResolutionOptions {
 export interface FestiveStageResolution {
   readonly stage: FestivePopupStage | null;
   readonly isForcedPreview: boolean;
+  readonly effectiveNow: Date;
 }
 
 /**
  * Resolves the single active festive announcement stage (or `null`),
- * respecting production date boundaries and dev-only preview controls.
+ * respecting production date boundaries and dev-only preview/date simulation controls.
  */
 export const resolveFestivePopupStage = (
   now: Date = new Date(),
   options: FestiveResolutionOptions = {},
 ): FestiveStageResolution => {
-  const timestamp = now.getTime();
+  const allowDevPreview = options.devPreview ?? isDevPreviewEnvironment();
+  const simulatedDate = allowDevPreview
+    ? getSimulatedFestiveDate(options.search, true)
+    : null;
+  const effectiveNow = simulatedDate ?? now;
+  const timestamp = effectiveNow.getTime();
+
   if (!Number.isFinite(timestamp)) {
-    return { stage: null, isForcedPreview: false };
+    return { stage: null, isForcedPreview: false, effectiveNow };
   }
 
-  const scheduled = getScheduledFestiveStage(now);
-  const allowDevPreview = options.devPreview ?? isDevPreviewEnvironment();
+  const scheduled = getScheduledFestiveStage(effectiveNow);
 
   if (!allowDevPreview) {
-    return { stage: scheduled, isForcedPreview: false };
+    return { stage: scheduled, isForcedPreview: false, effectiveNow };
   }
 
   if (options.previewStage) {
-    return { stage: options.previewStage, isForcedPreview: true };
+    return { stage: options.previewStage, isForcedPreview: true, effectiveNow };
   }
 
   const queryMode = getFestivePreviewQueryMode(options.search);
   if (queryMode === 'schedule') {
-    return { stage: scheduled, isForcedPreview: false };
+    return { stage: scheduled, isForcedPreview: false, effectiveNow };
   }
   if (queryMode === 'christmas' || queryMode === 'new_year') {
-    return { stage: queryMode, isForcedPreview: true };
+    return { stage: queryMode, isForcedPreview: true, effectiveNow };
+  }
+
+  if (simulatedDate) {
+    // When simulating an exact date via `?festiveDate=...`, honour exact scheduled dates.
+    return { stage: scheduled, isForcedPreview: false, effectiveNow };
   }
 
   if (scheduled) {
-    return { stage: scheduled, isForcedPreview: false };
+    return { stage: scheduled, isForcedPreview: false, effectiveNow };
   }
 
   // Default dev preview before final expiry shows the Christmas stage immediately.
   if (timestamp < NEW_YEAR_POPUP_EXPIRY_MS) {
-    return { stage: 'christmas', isForcedPreview: false };
+    return { stage: 'christmas', isForcedPreview: false, effectiveNow };
   }
 
-  return { stage: null, isForcedPreview: false };
+  return { stage: null, isForcedPreview: false, effectiveNow };
 };
 
 /**
