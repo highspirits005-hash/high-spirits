@@ -19,7 +19,7 @@ import {
  * High Spirits — Two-Stage Festive Opening Hours Announcement Popup.
  *
  * Mounted once at the application root so both stages never overlap:
- * 1. Christmas Popup (`christmas`): 24–27 December 2026 (Australia/Perth)
+ * 1. Christmas Popup (`christmas`): 21–27 December 2026 (Australia/Perth)
  * 2. New Year Popup (`new_year`):  28 December 2026 – 2 January 2027 (Australia/Perth)
  *
  * Each stage maintains its own sessionStorage dismissal key (`FESTIVE_DISMISS_KEYS`)
@@ -85,9 +85,11 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
   devPreview,
   previewStage,
 }) => {
-  const effectiveDevPreview = isDevPreviewEnvironment()
-    ? (devPreview ?? true)
-    : Boolean(import.meta.env.DEV && devPreview);
+  const effectiveDevPreview = import.meta.env.PROD
+    ? false
+    : isDevPreviewEnvironment()
+      ? (devPreview ?? true)
+      : Boolean(import.meta.env.DEV && devPreview);
   const effectivePreviewStage = effectiveDevPreview ? previewStage : undefined;
 
   const initialResolution = resolveFestivePopupStage(nowProvider(), {

@@ -34,16 +34,19 @@ afterEach(() => {
 });
 
 describe('Two-stage festive schedule & date eligibility (Australia/Perth)', () => {
-  it('verifies exact UTC boundaries for 24 Dec, 28 Dec, and post-2 Jan AWST', () => {
-    expect(CHRISTMAS_POPUP_START_MS).toBe(Date.parse('2026-12-24T00:00:00+08:00'));
+  it('verifies exact UTC boundaries for 21 Dec, 28 Dec, and post-2 Jan AWST', () => {
+    expect(CHRISTMAS_POPUP_START_MS).toBe(Date.parse('2026-12-21T00:00:00+08:00'));
     expect(NEW_YEAR_POPUP_START_MS).toBe(Date.parse('2026-12-28T00:00:00+08:00'));
     expect(NEW_YEAR_POPUP_EXPIRY_MS).toBe(Date.parse('2027-01-03T00:00:00+08:00'));
   });
 
-  it('evaluates every required scheduled date from 23 Dec 2026 through 3 Jan 2027', () => {
+  it('evaluates every required scheduled date from 20 Dec 2026 through 3 Jan 2027', () => {
     const cases: Array<[string, 'christmas' | 'new_year' | null]> = [
-      ['2026-12-23T12:00:00+08:00', null],
-      ['2026-12-23T23:59:59+08:00', null],
+      ['2026-12-20T12:00:00+08:00', null],
+      ['2026-12-20T23:59:59+08:00', null],
+      ['2026-12-21T00:00:00+08:00', 'christmas'],
+      ['2026-12-22T12:00:00+08:00', 'christmas'],
+      ['2026-12-23T12:00:00+08:00', 'christmas'],
       ['2026-12-24T00:00:00+08:00', 'christmas'],
       ['2026-12-25T12:00:00+08:00', 'christmas'],
       ['2026-12-26T18:00:00+08:00', 'christmas'],
@@ -60,8 +63,8 @@ describe('Two-stage festive schedule & date eligibility (Australia/Perth)', () =
     }
 
     // UTC boundary checks independent of host timezone
-    expect(getScheduledFestiveStage(new Date('2026-12-23T15:59:59Z'))).toBeNull();
-    expect(getScheduledFestiveStage(new Date('2026-12-23T16:00:00Z'))).toBe('christmas');
+    expect(getScheduledFestiveStage(new Date('2026-12-20T15:59:59Z'))).toBeNull();
+    expect(getScheduledFestiveStage(new Date('2026-12-20T16:00:00Z'))).toBe('christmas');
     expect(getScheduledFestiveStage(new Date('2026-12-27T15:59:59Z'))).toBe('christmas');
     expect(getScheduledFestiveStage(new Date('2026-12-27T16:00:00Z'))).toBe('new_year');
     expect(getScheduledFestiveStage(new Date('2027-01-02T15:59:59Z'))).toBe('new_year');
@@ -69,18 +72,18 @@ describe('Two-stage festive schedule & date eligibility (Australia/Perth)', () =
   });
 
   it('supports dev preview and date simulation while production strictly ignores bypasses', () => {
-    const dec21 = new Date('2026-12-21T11:00:00+08:00');
+    const dec20 = new Date('2026-12-20T11:00:00+08:00');
     const jan3 = new Date('2027-01-03T09:00:00+08:00');
 
     // Production ignores ?festivePreview and ?festiveDate
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
         devPreview: false,
         search: '?festivePreview=new-year',
       }).stage,
     ).toBeNull();
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
         devPreview: false,
         search: '?festiveDate=2026-12-25',
       }).stage,
@@ -89,14 +92,14 @@ describe('Two-stage festive schedule & date eligibility (Australia/Perth)', () =
 
     // Dev ?festivePreview allows testing both popups immediately
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
         devPreview: true,
         search: '?festivePreview=christmas',
       }),
     ).toMatchObject({ stage: 'christmas', isForcedPreview: true });
 
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
         devPreview: true,
         search: '?festivePreview=new-year',
       }),
@@ -104,25 +107,31 @@ describe('Two-stage festive schedule & date eligibility (Australia/Perth)', () =
 
     // Dev ?festiveDate simulates any scheduled date accurately
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
         devPreview: true,
-        search: '?festiveDate=2026-12-23',
+        search: '?festiveDate=2026-12-20',
       }).stage,
     ).toBeNull();
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
+        devPreview: true,
+        search: '?festiveDate=2026-12-21',
+      }).stage,
+    ).toBe('christmas');
+    expect(
+      resolveFestivePopupStage(dec20, {
         devPreview: true,
         search: '?festiveDate=2026-12-25',
       }).stage,
     ).toBe('christmas');
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
         devPreview: true,
         search: '?festiveDate=2026-12-28',
       }).stage,
     ).toBe('new_year');
     expect(
-      resolveFestivePopupStage(dec21, {
+      resolveFestivePopupStage(dec20, {
         devPreview: true,
         search: '?festiveDate=2027-01-03',
       }).stage,
@@ -131,6 +140,7 @@ describe('Two-stage festive schedule & date eligibility (Australia/Perth)', () =
     // Default dev preview stops after 2 January 2027
     expect(resolveFestivePopupStage(jan3, { devPreview: true }).stage).toBeNull();
 
+    expect(msUntilNextScheduleCheck(new Date('2026-12-20T23:59:50+08:00'))).toBe(10_000);
     expect(msUntilNextScheduleCheck(new Date('2026-12-27T23:59:50+08:00'))).toBe(10_000);
     expect(msUntilNextScheduleCheck(new Date('2027-01-02T23:59:50+08:00'))).toBe(10_000);
   });
@@ -141,7 +151,7 @@ describe('ChristmasOpeningHoursPopup component & 3-second appearance delay', () 
     const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
     const { unmount } = renderWithProviders(
       <ChristmasOpeningHoursPopup
-        nowProvider={() => new Date('2026-12-24T11:30:00+08:00')}
+        nowProvider={() => new Date('2026-12-21T11:30:00+08:00')}
       />,
     );
 
@@ -159,10 +169,10 @@ describe('ChristmasOpeningHoursPopup component & 3-second appearance delay', () 
     expect(clearTimeoutSpy).toHaveBeenCalled();
   });
 
-  it('displays exact Christmas popup content and :00 timings during 24–27 Dec 2026', async () => {
+  it('displays exact Christmas popup content and :00 timings during 21–27 Dec 2026', async () => {
     renderWithProviders(
       <ChristmasOpeningHoursPopup
-        nowProvider={() => new Date('2026-12-24T11:30:00+08:00')}
+        nowProvider={() => new Date('2026-12-21T11:30:00+08:00')}
       />,
     );
 
@@ -393,7 +403,7 @@ describe('ChristmasOpeningHoursPopup component & 3-second appearance delay', () 
             onClose={() => {}}
             devPreview
             previewStage={stage}
-            nowProvider={() => new Date('2026-12-21T11:00:00+08:00')}
+            nowProvider={() => new Date('2026-12-20T11:00:00+08:00')}
           />,
         );
 
