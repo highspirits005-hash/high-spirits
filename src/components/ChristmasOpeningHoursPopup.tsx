@@ -133,19 +133,19 @@ const PlaqueCorner: React.FC<{
       viewBox="0 0 28 28"
       fill="none"
       aria-hidden="true"
-      className={`pointer-events-none absolute z-10 ${posClassMap[position]}`}
+      className={`pointer-events-none absolute z-10 overflow-visible ${posClassMap[position]}`}
       style={{ transform: transformMap[position] }}
     >
       {/* Outer concave gold border (r = 18 centered at 0,0) */}
       <path
-        d="M 18 0.75 A 17.25 17.25 0 0 1 0.75 18"
+        d="M 18 0 A 18 18 0 0 1 0 18"
         stroke={outerStroke}
-        strokeWidth="1.8"
+        strokeWidth="2"
         strokeLinecap="round"
       />
       {/* Concentric inner antique gold hairline (r = 23 centered at 0,0) */}
       <path
-        d="M 22.5 4.8 A 22.5 22.5 0 0 1 4.8 22.5"
+        d="M 22.45 5 A 23 23 0 0 1 5 22.45"
         stroke={innerStroke}
         strokeWidth="1"
         strokeLinecap="round"
@@ -507,30 +507,34 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
               }
               .hs-plaque-mask {
                 -webkit-mask-image:
-                  radial-gradient(circle 18px at 0 0, transparent 17.5px, #000 18.2px),
-                  radial-gradient(circle 18px at 100% 0, transparent 17.5px, #000 18.2px),
-                  radial-gradient(circle 18px at 0 100%, transparent 17.5px, #000 18.2px),
-                  radial-gradient(circle 18px at 100% 100%, transparent 17.5px, #000 18.2px);
-                -webkit-mask-composite: destination-in;
+                  radial-gradient(circle 18px at 0 0, transparent 17.6px, #000 18.2px),
+                  radial-gradient(circle 18px at 100% 0, transparent 17.6px, #000 18.2px),
+                  radial-gradient(circle 18px at 0 100%, transparent 17.6px, #000 18.2px),
+                  radial-gradient(circle 18px at 100% 100%, transparent 17.6px, #000 18.2px);
+                -webkit-mask-position: top left, top right, bottom left, bottom right;
+                -webkit-mask-size: 51% 51%;
+                -webkit-mask-repeat: no-repeat;
                 mask-image:
-                  radial-gradient(circle 18px at 0 0, transparent 17.5px, #000 18.2px),
-                  radial-gradient(circle 18px at 100% 0, transparent 17.5px, #000 18.2px),
-                  radial-gradient(circle 18px at 0 100%, transparent 17.5px, #000 18.2px),
-                  radial-gradient(circle 18px at 100% 100%, transparent 17.5px, #000 18.2px);
-                mask-composite: intersect;
+                  radial-gradient(circle 18px at 0 0, transparent 17.6px, #000 18.2px),
+                  radial-gradient(circle 18px at 100% 0, transparent 17.6px, #000 18.2px),
+                  radial-gradient(circle 18px at 0 100%, transparent 17.6px, #000 18.2px),
+                  radial-gradient(circle 18px at 100% 100%, transparent 17.6px, #000 18.2px);
+                mask-position: top left, top right, bottom left, bottom right;
+                mask-size: 51% 51%;
+                mask-repeat: no-repeat;
               }
               @media (max-width: 380px) {
-                .hs-festive-bottom-space { padding-bottom: 72px; }
+                .hs-festive-bottom-space { padding-bottom: 68px; }
               }
               @media (min-width: 381px) and (max-width: 639px) {
-                .hs-festive-bottom-space { padding-bottom: 92px; }
+                .hs-festive-bottom-space { padding-bottom: 96px; }
               }
               @media (min-width: 640px) {
-                .hs-festive-bottom-space { padding-bottom: 112px; }
+                .hs-festive-bottom-space { padding-bottom: 126px; }
               }
               @media (max-height: 600px) {
                 .hs-festive-bottom-space { padding-bottom: 52px; }
-                .hs-festive-header-pad { padding-top: 22px; }
+                .hs-festive-header-pad { padding-top: 34px; }
               }
               @media (prefers-reduced-motion: reduce) {
                 .hs-snow-particle,
@@ -667,12 +671,8 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
                         width={320}
                         height={301}
                         decoding="async"
-                        className="pointer-events-none absolute select-none"
+                        className="pointer-events-none absolute -left-[22px] -top-[21px] h-auto w-[42px] select-none sm:-left-[28px] sm:-top-[27px] sm:w-[54px]"
                         style={{
-                          width: 'clamp(42px, 11vw, 56px)',
-                          height: 'auto',
-                          top: 'clamp(-28px, -6.4vw, -20px)',
-                          left: 'clamp(-24px, -5.2vw, -16px)',
                           transform: 'rotate(-5deg)',
                           filter: 'drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55))',
                           zIndex: 5,
@@ -732,56 +732,6 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
                           'linear-gradient(180deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0) 35%, rgba(196,154,46,0.08) 100%)',
                       }}
                     />
-
-                    {/* Straight outer gold frame segments (bridging the 18px corner notches) */}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-[18px] right-[18px] top-0 h-[1.8px]"
-                      style={{ backgroundColor: goldBorderOuter }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-0 left-[18px] right-[18px] h-[1.8px]"
-                      style={{ backgroundColor: goldBorderOuter }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-[18px] left-0 top-[18px] w-[1.8px]"
-                      style={{ backgroundColor: goldBorderOuter }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-[18px] right-0 top-[18px] w-[1.8px]"
-                      style={{ backgroundColor: goldBorderOuter }}
-                    />
-
-                    {/* Straight inner gold hairline segments */}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-[22.5px] right-[22.5px] top-[4.8px] h-[1px]"
-                      style={{ backgroundColor: goldBorderInner }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-[4.8px] left-[22.5px] right-[22.5px] h-[1px]"
-                      style={{ backgroundColor: goldBorderInner }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-[22.5px] left-[4.8px] top-[22.5px] w-[1px]"
-                      style={{ backgroundColor: goldBorderInner }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-[22.5px] right-[4.8px] top-[22.5px] w-[1px]"
-                      style={{ backgroundColor: goldBorderInner }}
-                    />
-
-                    {/* Four concentric concave double-gold corner arcs */}
-                    <PlaqueCorner position="tl" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
-                    <PlaqueCorner position="tr" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
-                    <PlaqueCorner position="bl" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
-                    <PlaqueCorner position="br" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
 
                     {/* Content inside the cream plaque — preserves ALL exact announcement strings */}
                     <div className="relative z-10">
@@ -901,6 +851,51 @@ const ChristmasOpeningHoursPopup: React.FC<ChristmasOpeningHoursPopupProps> = ({
                         </button>
                       </div>
                     </div>
+                  </div>
+
+                  {/* Double-gold notched plaque frame layered OUTSIDE the mask so zero stroke is clipped */}
+                  <div className="pointer-events-none absolute inset-0 z-20" aria-hidden="true">
+                    {/* Straight outer gold frame segments (bridging the 18px corner notches) */}
+                    <span
+                      className="absolute left-[18px] right-[18px] -top-[1px] h-[2px]"
+                      style={{ backgroundColor: goldBorderOuter }}
+                    />
+                    <span
+                      className="absolute -bottom-[1px] left-[18px] right-[18px] h-[2px]"
+                      style={{ backgroundColor: goldBorderOuter }}
+                    />
+                    <span
+                      className="absolute bottom-[18px] -left-[1px] top-[18px] w-[2px]"
+                      style={{ backgroundColor: goldBorderOuter }}
+                    />
+                    <span
+                      className="absolute bottom-[18px] -right-[1px] top-[18px] w-[2px]"
+                      style={{ backgroundColor: goldBorderOuter }}
+                    />
+
+                    {/* Straight inner gold hairline segments (inset 5px, connecting at 22.45px) */}
+                    <span
+                      className="absolute left-[22.45px] right-[22.45px] top-[4.5px] h-[1px]"
+                      style={{ backgroundColor: goldBorderInner }}
+                    />
+                    <span
+                      className="absolute bottom-[4.5px] left-[22.45px] right-[22.45px] h-[1px]"
+                      style={{ backgroundColor: goldBorderInner }}
+                    />
+                    <span
+                      className="absolute bottom-[22.45px] left-[4.5px] top-[22.45px] w-[1px]"
+                      style={{ backgroundColor: goldBorderInner }}
+                    />
+                    <span
+                      className="absolute bottom-[22.45px] right-[4.5px] top-[22.45px] w-[1px]"
+                      style={{ backgroundColor: goldBorderInner }}
+                    />
+
+                    {/* Four concentric concave double-gold corner arcs */}
+                    <PlaqueCorner position="tl" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
+                    <PlaqueCorner position="tr" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
+                    <PlaqueCorner position="bl" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
+                    <PlaqueCorner position="br" outerStroke={goldBorderOuter} innerStroke={goldBorderInner} />
                   </div>
                 </div>
               </div>
